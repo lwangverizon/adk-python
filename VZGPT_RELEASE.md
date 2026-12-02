@@ -1,14 +1,14 @@
 # VZGPT fork baseline
 
-`vzgpt-core` targets the official **v2.14.0** release (tag commit
-`93814c3475916bf873236f4e30f6915b4b9c8698`), not upstream `main`. The fork
-builds as **2.14.0+vzgpt.1**. `vzgpt-release.json` records the baseline, the
+`vzgpt-core` targets the official **v2.15.1** release (tag commit
+`4798b7fe4c2a41134b3d9cea1e3986a7d04211b6`), not upstream `main`. The fork
+builds as **2.15.1+vzgpt.1**. `vzgpt-release.json` records the baseline, the
 official PyPI wheel hash, the reviewed source differences and the declared
 session indexes.
 
-The previous baseline was v2.13.0 (2.13.0+vzgpt.1). The five fork extensions
-below are reapplied on v2.14.0 unchanged in behavior. Upstream `ce2fdc5aa` and
-`662b0175a` are still part of v2.14.0, so the fork keeps the 2.12.0
+The previous baseline was v2.14.0 (2.14.0+vzgpt.1). The five fork extensions
+below are reapplied on v2.15.1 unchanged in behavior. Upstream `ce2fdc5aa` and
+`662b0175a` are still part of v2.15.1, so the fork keeps the 2.12.0
 session-state semantics (extension 4).
 
 ## Fork extensions
@@ -24,7 +24,12 @@ The built wheel differs from the official wheel only in the files listed under
    operator (upstream `d487c5377`). The result is assignment-cast back, so it
    works on existing `jsonb` and new `json` tables. A merged `json` row is
    normalized the way `jsonb` normalizes it (key order, duplicate keys).
-   Fork test: `tests/unittests/sessions/test_vzgpt_merge_state_postgres.py`.
+   Since v2.15 `merge_state` follows the shared-state write rules of
+   `append_event` (upstream `6b2d45523`, `a0339b776`): the database service
+   takes the in-process app and user locks after the session lock, and the
+   in-memory service stores a copy of each scoped delta.
+   Fork tests: `tests/unittests/sessions/test_vzgpt_merge_state_postgres.py`
+   and `tests/unittests/sessions/test_vzgpt_merge_state_isolation.py`.
 2. **No runtime index builds on existing server-database tables.** Upstream
    `prepare_tables()` creates every missing declared index with a plain
    `CREATE INDEX`. On PostgreSQL that blocks writes to the table for the whole
@@ -66,7 +71,10 @@ Upstream schemas and upstream test files are not modified. Upstream tests that
 assert the newer NodeTool or nested-state behavior are listed in
 `tests/unittests/_vzgpt_fork_expectations.py` and marked strict xfail by
 fork-owned `conftest.py` files, so a sync that loses a fork behavior fails the
-suite.
+suite. The same list holds the v2.15 runtime-tag test
+`test_merge_headers_third_party_host_gets_no_runtime_tag`: it asserts no `+`
+in the `google-adk/<version>` client label, which the local version
+`+vzgpt.1` always has.
 
 ## Events index state
 
@@ -114,28 +122,30 @@ WHERE indexrelid = 'idx_events_app_user_session_ts_id'::regclass;
 Make the `VZGPT release baseline` workflow a required check through branch
 protection.
 
-## Validation (2026-11-08)
+## Validation (2026-12-01)
 
-- A wheel built from the tag matches every Python file of the official PyPI
-  2.14.0 wheel (sha256 `f7d8c79b…`, 830 Python files). The tag build also ships
-  `README.md` files that the PyPI wheel omits. The fork wheel differs from the
-  PyPI wheel in exactly the ten allowlisted Python files.
+- A wheel built from the v2.15.1 tag matches every Python file of the official
+  PyPI 2.15.1 wheel (sha256 `566ed7ed…`, 831 Python files). The tag build also
+  ships 15 `README.md` files that the PyPI wheel omits. The fork wheel differs
+  from the PyPI wheel in exactly the ten allowlisted Python files, and two
+  builds of the fork commit produce the same bytes.
 - `scripts/verify_vzgpt_release.py` passes. The declared session indexes are
-  unchanged, and v2.14.0 adds no session migration.
-- Reapplying the extensions on v2.14.0 needed three manual merges: the
-  `merge_state` and stale-writer tests, the index-policy helpers next to the new
-  `_begin_sqlite_write_transaction`, and the tool sub-branch guard in front of
-  the new `_BranchPath.has_tool_segment_below`.
-- `merge_state` on PostgreSQL failed on a database created by v2.14.0
-  (`operator does not exist: json || jsonb`). VZGPT's isolated PostgreSQL
-  regression found it; the merge now casts the column first.
-- One new upstream test asserts that tool sub-branch events are excluded from
-  the caller's history: three cases of
-  `test_tool_sub_branch_event_needs_tool_segment_below_branch` are strict xfail.
-- Full `tests/unittests -n 10` in a fresh Python 3.11 environment: 23,089
-  passed, 58 xfailed, 25 failed. All 25 (telemetry setup, functional schema and
-  instrumentation tests and one BigQuery plugin drain test) pass when rerun with
-  the shell's `OTEL_*` variables unset: 1,082 passed, 3 xfailed.
+  unchanged, and v2.15.1 adds no session migration.
+- The fork commits reapplied on v2.15.1 with one trivial conflict
+  (`version.py`). Upstream reworked the shared-state writes next to
+  `merge_state` (`6b2d45523`: in-process app/user locks, `FOR UPDATE` in
+  `create_session`; `a0339b776`: copied in-memory deltas). `merge_state` now
+  follows both rules (extension 1).
+- Upstream's single-turn `user_content` change (`175682204`) is in
+  `_build_task_input_user_content`, not in the fork's sub-branch guard, and is
+  taken as is.
+- Sessions, workflow, NodeTool and sub-branch tests: 1,175 passed, 44
+  xfailed. Full `tests/unittests -n 10` in a fresh Python 3.11 environment:
+  25,893 passed, 109 xfailed, 2 xpassed, 14 failed. Eight were the runtime-tag
+  test now listed in the fork expectations. Of the other six, five pass when
+  rerun serially on both the fork and the tag sources, and
+  `test_dependencies_httpx.py::TestPortableTimeout::test_a_constructor_that_does_not_recognize_it_reads_it_anyway`
+  fails on the official tag sources too (this machine's environment).
 
 ## Deployment boundary
 
@@ -143,23 +153,39 @@ Updating this branch does not change VZGPT's vendored wheel or running images.
 Adopting the wheel is a separate, reviewed VZGPT change. No database operation
 is performed by this branch. The VZGPT change has to handle these items:
 
-- The pin, hash and lock for the new wheel. v2.14.0 only widens the
-  `opentelemetry-api`/`-sdk` ceiling to `<=1.45.2`; no other core dependency
-  changes.
-- **PostgreSQL JSON columns (upstream `d487c5377`).** `DynamicJSON` now creates
-  `json` instead of `jsonb` columns. Existing `jsonb` tables are not altered
-  and still read and write. Only a table created by this wheel on an empty
-  database is `json`. Queries outside ADK that use jsonb-only operators or GIN
-  indexes on ADK tables would not work on such a table.
-- Bytes in session state are now stored as base64 (upstream `d91dd34e8`,
-  `73dca84ef`) instead of failing to serialize.
-- `google-adk[eval]` still needs `google-cloud-aiplatform>=2.2,<3`, which
+- The pin, hash and lock for the new wheel. v2.15.1 raises `google-genai` to
+  `>=2.34,<3` and `watchdog` to `>=7,<8`. ADK imports watchdog only in its
+  CLI dev-server reload, with names watchdog 6 has, so a consumer whose other
+  dependencies cap watchdog below 7 can override it.
+- **Shared app- and user-state writes are serialized (upstream `6b2d45523`).**
+  Appends and session creations that write `app:` or `user:` keys take an
+  in-process lock per app or user, and `create_session` locks those rows
+  `FOR UPDATE` on PostgreSQL. Concurrent writers no longer drop each other's
+  keys; writers of the same row now wait for each other.
+- `InMemorySessionService.append_event` deep-copies each stored event and
+  state delta (upstream `a0339b776`) unless
+  `IN_MEMORY_SESSION_SERVICE_LIGHT_COPY` is enabled.
+- A single-turn workflow node with an isolation scope now sees its own
+  `node_input` as `user_content` (or none), not the parent's message
+  (upstream `175682204`). Unscoped single-turn nodes are unchanged.
+- `load_skill` responses list the skill's bundled files under `resources`
+  (upstream `c41bc42fb`).
+- `DYNAMIC_INSTRUCTION_ROUTING` is on by default: instructions that
+  `load_artifacts` and `load_mcp_resource` add move into a user-role message
+  for allowlisted providers, including `openai/` LiteLLM routes. Opt out with
+  `ADK_DISABLE_DYNAMIC_INSTRUCTION_ROUTING=1`.
+- Live (`run_live`) tool calls run in background tasks; a tool exception
+  returns an error response instead of ending the live run.
+- **PostgreSQL JSON columns (since v2.14, upstream `d487c5377`).** A table
+  this wheel creates on an empty database uses `json` columns; existing
+  `jsonb` tables are not altered. `merge_state` works on both. Rolling such a
+  database back to 2.13.0+vzgpt.1 or older breaks that wheel's `merge_state`.
+- `google-adk[eval]` still asks for `google-cloud-aiplatform>=2.2,<3`, which
   conflicts with VZGPT's `<2.0.0` override for pyvegas.
 - The default telemetry schema is 2. VZGPT's Galileo tracing depends on the
   legacy attributes and keeps
   `ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=otel_semconv_1_36` (supported until
-  2027-03-31). v2.14.0 records the aggregated answer of a streamed model call
-  on its span instead of the chunks (upstream `80a44111c`).
+  2027-03-31).
 - Before rollout, confirm in each environment that VZGPT's own indexes on ADK
   tables (for example `idx_sessions_app_id_update_time`) already exist. This
   wheel does not build them on existing tables.
