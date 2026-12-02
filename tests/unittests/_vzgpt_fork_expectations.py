@@ -23,6 +23,10 @@ own tests assert the kept behavior:
   tests/unittests/flows/llm_flows/context/test_vzgpt_tool_sub_branch_history.py
 - Session State (2.12.0 semantics, no nested-write recording):
   tests/unittests/sessions/test_vzgpt_state_semantics.py
+
+One entry is not a kept behavior but a property of the fork build: its local
+version (`+vzgpt.1`) puts a `+` into the `google-adk/<version>` client label,
+which the v2.15 runtime-tag test reads as a hosting runtime tag.
 """
 
 import pytest
@@ -32,6 +36,10 @@ _SUB_BRANCH = 'VZGPT fork keeps tool sub-branch events in caller history'
 _ENTRY_ARGS = 'test_node_tool_workflow_entry_args_are_validated_before_run'
 _STATE = (
     'VZGPT fork keeps 2.12.0 State: in-place nested writes are not recorded'
+)
+_LOCAL_VERSION = (
+    "VZGPT fork build: the local version '+vzgpt.1' puts a '+' into the"
+    ' client label, which this test reads as a runtime tag'
 )
 
 # {test file name: {test name or parametrized node name: reason}}
@@ -128,6 +136,11 @@ KEPT_AT_2_9_0 = {
         ),
         'test_an_on_model_error_callback_nested_state_write_is_persisted': (
             _STATE
+        ),
+    },
+    'test_mcp_session_manager.py': {
+        'test_merge_headers_third_party_host_gets_no_runtime_tag': (
+            _LOCAL_VERSION
         ),
     },
 }
