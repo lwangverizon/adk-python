@@ -360,9 +360,11 @@ class InMemorySessionService(BaseSessionService):
       )
 
     state_deltas = _session_util.extract_state_delta(delta)
-    app_state_delta = state_deltas['app']
-    user_state_delta = state_deltas['user']
-    session_state_delta = state_deltas['session']
+    # Copied as append_event copies its state delta, so later mutations of the
+    # caller's values do not alter stored state.
+    app_state_delta = _copy_state(state_deltas['app'])
+    user_state_delta = _copy_state(state_deltas['user'])
+    session_state_delta = _copy_state(state_deltas['session'])
 
     storage_session = (
         self.sessions.get(app_name, {}).get(user_id, {}).get(session_id)

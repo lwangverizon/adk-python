@@ -1117,10 +1117,23 @@ class DatabaseSessionService(BaseSessionService):
     session_table = schema.StorageSession.__tablename__
     use_row_level_locking = self._supports_row_level_locking()
 
-    async with self._with_session_lock(
-        app_name=app_name,
-        user_id=user_id,
-        session_id=session_id,
+    # Same lock order as append_event: the session lock, then the shared
+    # app- and user-state locks. The merge itself is atomic in the database,
+    # but append_event read-modify-writes those rows, and on dialects without
+    # row-level locking (SQLite) the in-process lock is all that orders the
+    # two.
+    async with (
+        self._with_session_lock(
+            app_name=app_name,
+            user_id=user_id,
+            session_id=session_id,
+        ),
+        self._with_shared_state_locks(
+            app_name=app_name,
+            user_id=user_id,
+            app_state=bool(app_delta),
+            user_state=bool(user_delta),
+        ),
     ):
       async with self._rollback_on_exception_session() as sql_session:
         if session_delta:
